@@ -33,8 +33,8 @@ ALTER TABLE appointments ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY "Admin full access on appointments"
   ON appointments FOR ALL TO authenticated
-  USING ((auth.jwt() ->> 'email') = 'floralyn.admin@internal.app')
-  WITH CHECK ((auth.jwt() ->> 'email') = 'floralyn.admin@internal.app');
+  USING (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app')
+  WITH CHECK (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app');
 
 -- ================================================================
 -- SERVICES
@@ -51,16 +51,16 @@ CREATE TABLE IF NOT EXISTS services (
 
 ALTER TABLE services ENABLE ROW LEVEL SECURITY;
 
--- Public visitors can read enabled services (for the booking form dropdown)
+-- Public visitors can read enabled services (scoped to anon to avoid duplicate SELECT policies)
 CREATE POLICY "Public read enabled services"
-  ON services FOR SELECT
+  ON services FOR SELECT TO anon
   USING (enabled = true);
 
 -- Admin can manage all services
 CREATE POLICY "Admin full access on services"
   ON services FOR ALL TO authenticated
-  USING ((auth.jwt() ->> 'email') = 'floralyn.admin@internal.app')
-  WITH CHECK ((auth.jwt() ->> 'email') = 'floralyn.admin@internal.app');
+  USING (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app')
+  WITH CHECK (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app');
 
 -- ================================================================
 -- GALLERY
@@ -84,14 +84,14 @@ ALTER TABLE gallery ENABLE ROW LEVEL SECURITY;
 
 -- Public visitors can see visible gallery items
 CREATE POLICY "Public read visible gallery"
-  ON gallery FOR SELECT
+  ON gallery FOR SELECT TO anon
   USING (visible = true);
 
 -- Admin can manage all gallery items
 CREATE POLICY "Admin full access on gallery"
   ON gallery FOR ALL TO authenticated
-  USING ((auth.jwt() ->> 'email') = 'floralyn.admin@internal.app')
-  WITH CHECK ((auth.jwt() ->> 'email') = 'floralyn.admin@internal.app');
+  USING (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app')
+  WITH CHECK (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app');
 
 -- ================================================================
 -- SETTINGS
@@ -107,8 +107,8 @@ ALTER TABLE settings ENABLE ROW LEVEL SECURITY;
 -- Only admin can read or write settings
 CREATE POLICY "Admin only on settings"
   ON settings FOR ALL TO authenticated
-  USING ((auth.jwt() ->> 'email') = 'floralyn.admin@internal.app')
-  WITH CHECK ((auth.jwt() ->> 'email') = 'floralyn.admin@internal.app');
+  USING (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app')
+  WITH CHECK (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app');
 
 -- ================================================================
 -- AUDIT LOG
@@ -127,8 +127,15 @@ ALTER TABLE audit_log ENABLE ROW LEVEL SECURITY;
 -- Only admin can read audit log; admin actions insert log entries server-side
 CREATE POLICY "Admin only on audit_log"
   ON audit_log FOR ALL TO authenticated
-  USING ((auth.jwt() ->> 'email') = 'floralyn.admin@internal.app')
-  WITH CHECK ((auth.jwt() ->> 'email') = 'floralyn.admin@internal.app');
+  USING (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app')
+  WITH CHECK (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app');
+
+-- Performance indexes for frequent queries
+CREATE INDEX IF NOT EXISTS idx_appointments_created_at ON public.appointments (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_appointments_status_date ON public.appointments (status, preferred_date);
+CREATE INDEX IF NOT EXISTS idx_services_enabled_order ON public.services (enabled, sort_order);
+CREATE INDEX IF NOT EXISTS idx_gallery_visible_order ON public.gallery (visible, sort_order);
+CREATE INDEX IF NOT EXISTS idx_audit_log_created_at ON public.audit_log (created_at DESC);
 
 -- ================================================================
 -- TRIGGERS — auto-update updated_at
@@ -171,11 +178,15 @@ ON CONFLICT DO NOTHING;
 -- ================================================================
 INSERT INTO settings (key, value) VALUES
   ('business', '{
-    "name":       "Floralyn",
-    "tagline":    "Soft. Romantic. Pastel nails.",
-    "email":      "floralyyn7@gmail.com",
-    "instagram":  "https://www.instagram.com/floralyn_nails_07",
-    "timezone":   "Asia/Kolkata"
+    "name":        "Floralyn",
+    "tagline":     "Soft. Romantic. Pastel nails.",
+    "email":       "floralyyn7@gmail.com",
+    "instagram":   "https://www.instagram.com/floralyn_nails_07",
+    "location":    "Jetpur, Gujarat · 360370",
+    "hours_text":  "Mon – Sat · 10 AM – 7 PM",
+    "closed_note": "Closed Sundays · Appointment Only",
+    "show_phone":  false,
+    "timezone":    "Asia/Kolkata"
   }'),
   ('booking', '{
     "advance_days_min":       1,
@@ -198,8 +209,9 @@ ON CONFLICT DO NOTHING;
 --
 -- Then add these Storage policies:
 -- 1. Public read (SELECT): (bucket_id = 'gallery')
--- 2. Admin upload (INSERT): bucket_id = 'gallery' AND (auth.jwt() ->> 'email') = 'floralyn.admin@internal.app'
--- 3. Admin delete (DELETE): bucket_id = 'gallery' AND (auth.jwt() ->> 'email') = 'floralyn.admin@internal.app'
+-- 2. Admin upload (INSERT): bucket_id = 'gallery' AND ((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app'
+-- 3. Admin update (UPDATE): bucket_id = 'gallery' AND ((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app'
+-- 4. Admin delete (DELETE): bucket_id = 'gallery' AND ((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app'
 
 
 -- ================================================================
@@ -251,9 +263,29 @@ INSERT INTO settings (key, value) VALUES
     "line3": "painted by hand.",
     "subtext": "An intimate nail artistry studio in Jetpur where soft sheer jellies, botanical micro-florals, and bridal pearl chromes come to life slowly over your natural nails.",
     "booking_note": "Send your preferred date & mood — I personally review and confirm every slot within 24 hours."
-  }')
+  }'),
+  ('polish_bar', '{
+    "shades": [
+      {"name":"Blush Silk",        "hex":"#F4BFD3", "note":"Sheer Gel"},
+      {"name":"Wild Lilac",        "hex":"#B58FE0", "note":"Cat-Eye"},
+      {"name":"Bridal Ivory",      "hex":"#F5EAE2", "note":"Pearl Glaze"},
+      {"name":"Mocha Foil",        "hex":"#6B4539", "note":"Marble Foil"},
+      {"name":"Spiced Terracotta", "hex":"#9C4436", "note":"Festive Gloss"},
+      {"name":"Rosewood",          "hex":"#C86688", "note":"Jelly Tint"}
+    ]
+  }'),
+  ('faq', '[
+    {"q":"Do you accept walk-ins?","a":"Floralyn works strictly by appointment so every client receives unhurried 1-on-1 chair attention. Please request your slot online at least 24 hours in advance."},
+    {"q":"How long does gel nail art last?","a":"With gentle builder reinforcement on natural nails, sets typically wear cleanly for 2–4 weeks depending on nail growth and daily care. Nightly cuticle oil helps keep flexibility high and edges chip-free."},
+    {"q":"Can I bring Pinterest inspiration or my wedding outfit palette?","a":"Yes — bring saved references, lehenga embroidery photos, or blend a vibe in our Studio Polish Bar above. Every set is painted freehand and scaled thoughtfully to flatter your nail bed."},
+    {"q":"What is the price range at Floralyn?","a":"Simple manicures start from ₹300, gel sets from ₹700, custom freehand nail art from ₹1,200, and bespoke bridal sets from ₹2,000. You receive a clear quote before your brush even touches paint."},
+    {"q":"Do you do acrylic extensions?","a":"Floralyn focuses exclusively on soft & builder gel artistry over your natural nails so your natural keratin stays strong, flexible, and healthy."},
+    {"q":"How far ahead should brides or festive clients book?","a":"2–3 days ahead is ideal for everyday gel or custom sets, and 2–4 weeks prior for bridal or wedding functions so we can reserve an unhurried two-hour studio slot."}
+  ]')
 ON CONFLICT (key) DO NOTHING;
 
 -- Optional migration for existing live databases to unlock adding/renaming services beyond the original 4 names:
 -- ALTER TABLE appointments DROP CONSTRAINT IF EXISTS appointments_service_check;
 -- ALTER TABLE appointments ADD CONSTRAINT appointments_service_len_check CHECK (char_length(service) BETWEEN 2 AND 100);
+-- ALTER TABLE appointments DROP CONSTRAINT IF EXISTS appointments_preferred_time_check;
+-- ALTER TABLE appointments ADD CONSTRAINT appointments_preferred_time_check CHECK (char_length(preferred_time) BETWEEN 1 AND 30);
