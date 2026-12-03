@@ -9,6 +9,8 @@ const MIN_FILL_MS = 1500;
 
 let _updateBookingSchedule = null;
 let _selectNailVerseShade  = null;
+let _resetBookingPickers   = null;
+let _studioWaDigits        = '';
 
 document.addEventListener('DOMContentLoaded', () => {
   initIntro();
@@ -119,13 +121,18 @@ function initDrawer() {
   const closeBtn = document.getElementById('drawer-close');
   if (!burger || !drawer || !drover) return;
 
+  let lastFocus = null;
+  const getFocusables = () => Array.from(drawer.querySelectorAll('a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'));
+
   const open = () => {
+    lastFocus = document.activeElement;
     drawer.classList.add('open');
     drover.classList.add('on');
     drawer.removeAttribute('aria-hidden');
     burger.setAttribute('aria-expanded', 'true');
     burger.classList.add('open');
     document.body.style.overflow = 'hidden';
+    setTimeout(() => closeBtn?.focus(), 40);
   };
   const shut = () => {
     drawer.classList.remove('open');
@@ -134,6 +141,7 @@ function initDrawer() {
     burger.setAttribute('aria-expanded', 'false');
     burger.classList.remove('open');
     document.body.style.overflow = '';
+    lastFocus?.focus?.();
   };
 
   burger.addEventListener('click', () => drawer.classList.contains('open') ? shut() : open());
@@ -141,7 +149,15 @@ function initDrawer() {
   closeBtn?.addEventListener('click', shut);
   drawer.querySelectorAll('.d-link').forEach(l => l.addEventListener('click', shut));
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && drawer.classList.contains('open')) shut();
+    if (!drawer.classList.contains('open')) return;
+    if (e.key === 'Escape') { shut(); return; }
+    if (e.key === 'Tab') {
+      const f = getFocusables();
+      if (!f.length) return;
+      const first = f[0], last = f[f.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    }
   });
 }
 
@@ -520,6 +536,14 @@ function initCustomPickers() {
 
   renderSlots(DEFAULT_GROUPS);
 
+  _resetBookingPickers = () => {
+    selDate = null;
+    if (fdate) fdate.value = '';
+    if (ftime) ftime.value = '';
+    renderCalendar();
+    document.querySelectorAll('.ctp-slot').forEach(s => s.classList.remove('ctp-sel'));
+  };
+
   _updateBookingSchedule = (bookingCfg, timeslotsCfg) => {
     if (bookingCfg && typeof bookingCfg === 'object') {
       const m1 = Number(bookingCfg.advance_days_min);
@@ -721,9 +745,16 @@ function _bindLightbox(gal, lbox, limg, lp, ln, lx, dotsEl) {
 
   document.addEventListener('keydown', e => {
     if (lbox.hasAttribute('hidden')) return;
-    if (e.key === 'Escape')     { e.preventDefault(); hide(); }
-    if (e.key === 'ArrowLeft')  { e.preventDefault(); show(cur - 1); }
-    if (e.key === 'ArrowRight') { e.preventDefault(); show(cur + 1); }
+    if (e.key === 'Escape')     { e.preventDefault(); hide(); return; }
+    if (e.key === 'ArrowLeft')  { e.preventDefault(); show(cur - 1); return; }
+    if (e.key === 'ArrowRight') { e.preventDefault(); show(cur + 1); return; }
+    if (e.key === 'Tab') {
+      const focusables = Array.from(lbox.querySelectorAll('button:not([disabled])'));
+      if (!focusables.length) return;
+      const first = focusables[0], last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    }
   });
 
   lbox.addEventListener('touchstart', e => { tx = e.touches[0].clientX; }, { passive: true });
@@ -825,6 +856,21 @@ function initForm() {
           summaryEl.appendChild(row);
         });
       }
+      const waBtn = document.getElementById('fsc-wa');
+      if (waBtn) {
+        const lines = [
+          'Hi Floralyn! I just submitted a chair request:',
+          `• Name: ${data.name}`,
+          `• Date: ${data.date}`,
+          `• Time: ${data.time}`,
+          `• Service: ${data.service}`,
+        ];
+        if (data.message) lines.push(`• Note: ${data.message}`);
+        const text = encodeURIComponent(lines.join('\n'));
+        waBtn.href = _studioWaDigits
+          ? `https://wa.me/${_studioWaDigits}?text=${text}`
+          : `https://wa.me/?text=${text}`;
+      }
     }
   }
 
@@ -834,8 +880,22 @@ function initForm() {
     steps.forEach((s, i) => { s.classList.toggle('act', i === 0); s.classList.remove('back-anim'); });
     sdots.forEach((d, i) => d.classList.toggle('act', i === 0));
     cur = 0;
-    document.querySelectorAll('.ctp-slot').forEach(s => s.classList.remove('ctp-sel'));
-    document.querySelectorAll('.cdp-sel').forEach(s => s.classList.remove('cdp-sel'));
+    if (_resetBookingPickers) {
+      _resetBookingPickers();
+    } else {
+      document.querySelectorAll('.ctp-slot').forEach(s => s.classList.remove('ctp-sel'));
+      document.querySelectorAll('.cdp-sel').forEach(s => s.classList.remove('cdp-sel'));
+    }
+    const msgEl = document.getElementById('msg');
+    if (msgEl) msgEl.textContent = '';
+    const moodBadge = document.getElementById('booking-mood-badge');
+    const moodText  = document.getElementById('booking-mood-text');
+    const formChip  = document.getElementById('form-mood-chip');
+    const formCText = document.getElementById('form-mood-text');
+    if (moodBadge) moodBadge.setAttribute('hidden', '');
+    if (moodText)  moodText.textContent = '';
+    if (formChip)  formChip.setAttribute('hidden', '');
+    if (formCText) formCText.textContent = '';
     if (successEl) successEl.setAttribute('hidden', '');
     clrStatus();
   }
@@ -850,41 +910,54 @@ function initForm() {
       setStatus('Please take a moment to review your details 🌸', 'info'); return;
     }
 
-    const name  = val('from_name');
-    const phone = val('phone');
-    const date  = val('fdate');
-    const time  = val('ftime');
-    const svc   = form.querySelector('input[name="service"]:checked')?.value
-                || form.querySelector('input[name="service"]')?.value
-                || 'Custom Design';
-    const msg   = val('msg');
+    const name      = val('from_name');
+    const phone     = val('phone');
+    const date      = val('fdate');
+    const time      = val('ftime');
+    const svc       = form.querySelector('input[name="service"]:checked')?.value
+                    || form.querySelector('input[name="service"]')?.value
+                    || 'Custom Design';
+    const msg       = val('msg');
+    const consentEl = document.getElementById('fconsent');
+    const consent   = Boolean(consentEl?.checked);
 
     if (!name || !phone) { goTo(0); setStatus('Please enter your name and phone 💕', 'err'); return; }
     if (!date || !time)  { goTo(1); setStatus('Please pick a date and time 📅', 'err'); return; }
+    if (!consent) {
+      shake(consentEl?.closest('.f-consent-wrap'));
+      setStatus('Please accept the Privacy Policy to submit your booking request.', 'err');
+      consentEl?.focus();
+      return;
+    }
 
     setLoading(true);
     setStatus('Sending your chair request… 🌷', 'info');
 
     let ok = false;
+    let errMsg = '';
     try {
       const r = await fetch('/api/book', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from_name: name, phone, date, time, service: svc, message: msg }),
+        body: JSON.stringify({ from_name: name, phone, date, time, service: svc, message: msg, consent }),
       });
-      if (r.ok) {
-        const d = await r.json().catch(() => ({}));
-        if (d.ok) ok = true;
+      const d = await r.json().catch(() => ({}));
+      if (r.ok && d.ok) {
+        ok = true;
+      } else if (d && typeof d.error === 'string' && d.error.trim()) {
+        errMsg = d.error.trim();
       }
-    } catch (err) { console.error('[fetch]', err); }
+    } catch (err) {
+      console.error('[fetch]', err);
+    }
 
     setLoading(false);
 
     if (ok) {
       clrStatus();
-      showSuccess({ name, date, time, service: svc });
+      showSuccess({ name, date, time, service: svc, message: msg });
     } else {
-      setStatus('Could not send — please email floralyyn7@gmail.com 🌸', 'err');
+      setStatus(errMsg || 'Could not send — please email floralyyn7@gmail.com 🌸', 'err');
     }
   });
 }
@@ -894,9 +967,11 @@ function initIntro() {
   const el = document.getElementById('intro');
   if (!el) return;
 
-  if (storageGet(sessionStorage, 'flIntro')) {
+  const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (prefersReduced || storageGet(sessionStorage, 'flIntro')) {
     el.style.display = 'none';
     el.remove();
+    storageSet(sessionStorage, 'flIntro', '1');
     return;
   }
 
@@ -1112,6 +1187,8 @@ function applyBusinessInfo(biz) {
   }
   if (biz.show_phone && biz.phone) {
     const cleanTel = String(biz.phone).replace(/[^\d+]/g, '');
+    const waDigits = cleanTel.replace(/\D/g, '');
+    if (waDigits.length >= 10) _studioWaDigits = waDigits;
     if (cleanTel.length >= 7) {
       const bc = document.querySelector('.booking-contact');
       if (bc && !document.getElementById('bc-phone')) {
@@ -1136,7 +1213,7 @@ async function initSiteSettings() {
     if (b && b.enabled && b.text) {
       const wrap = document.getElementById('offer-banner');
       const txt  = String(b.text).slice(0, 200);
-      ['ob-text-1', 'ob-text-2', 'ob-text-3'].forEach(id => {
+      ['ob-text-1', 'ob-text-2', 'ob-text-3', 'ob-text-4'].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.textContent = txt;
       });

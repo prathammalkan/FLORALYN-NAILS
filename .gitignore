@@ -18,9 +18,6 @@ images/sample7...jpg
 .env.production.local
 .env.production
 
-# Admin config (contains Supabase credentials)
-admin/js/config.js
-
 # ─── Dependencies ──────────────────────────────────────────────
 node_modules/
 .pnp

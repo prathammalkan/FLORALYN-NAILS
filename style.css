@@ -8,8 +8,8 @@
   --p:         #A47DC4;
   --p-dk:      #7F5AA8;
   --p-lt:      #C8A8E6;
-  --rose:      #C95B82;
-  --rose-dk:   #AD4269;
+  --rose:      #B5406B;
+  --rose-dk:   #962E54;
   --rose-lt:   #FDEEF4;
   --rose-soft: #F3B3CB;
   --gold:      #C4965A;
@@ -50,6 +50,25 @@ html {
   scroll-padding-top: calc(var(--hh) + 18px);
   -webkit-text-size-adjust: 100%;
 }
+html:has(body.has-banner) {
+  scroll-padding-top: calc(var(--hh) + 38px + 18px);
+}
+
+.skip-link {
+  position: fixed;
+  top: -120px;
+  left: 16px;
+  z-index: 10000;
+  background: var(--text);
+  color: #fff;
+  padding: 10px 18px;
+  border-radius: 50px;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: var(--sh-md);
+  transition: top .18s ease;
+}
+.skip-link:focus { top: 14px; color: #fff; text-decoration: none; }
 
 body {
   font-family: var(--font-body);
@@ -1561,7 +1580,21 @@ textarea { resize: vertical; min-height: 84px; }
 .ctp-slot:hover { border-color: var(--rose); }
 .ctp-slot.ctp-sel { background: var(--rose); border-color: var(--rose); color: #fff; font-weight: 600; }
 
-/* Success screen */
+/* Success screen & DPDP consent */
+.f-consent-wrap { margin: 14px 0 6px; }
+.f-consent {
+  display: flex; align-items: flex-start; gap: 10px;
+  text-transform: none; letter-spacing: 0; font-weight: 400;
+  font-size: 12.5px; line-height: 1.55; color: var(--muted);
+  cursor: pointer; margin-bottom: 0;
+}
+.f-consent input[type="checkbox"] {
+  width: 18px; height: 18px; min-width: 18px; padding: 0; margin-top: 2px;
+  border-radius: 5px; accent-color: var(--rose);
+  -webkit-appearance: auto; appearance: auto; cursor: pointer;
+}
+.f-consent a { color: var(--rose); font-weight: 600; text-decoration: underline; }
+
 .f-success { text-align: center; padding: 20px 0 4px; animation: fadeUp .45s ease; }
 .f-success[hidden] { display: none; }
 .fsc-icon { font-size: 38px; color: var(--rose); margin-bottom: 10px; }
@@ -1574,7 +1607,8 @@ textarea { resize: vertical; min-height: 84px; }
 }
 .fsc-row { display: flex; gap: 10px; align-items: center; font-size: 13.5px; color: var(--text); }
 .fsc-row span:first-child { width: 22px; text-align: center; }
-.fsc-again { width: 100%; }
+.fsc-actions { display: flex; flex-direction: column; gap: 10px; }
+.fsc-wa, .fsc-again { width: 100%; }
 
 /* ── 16. Footer, Float CTA & Lightbox ─────────────────────────── */
 .ftr {
@@ -1587,18 +1621,18 @@ textarea { resize: vertical; min-height: 84px; }
   padding-bottom: 36px; border-bottom: 1px solid rgba(255,255,255,.12);
 }
 .ftr-brand .logo-name { color: #fff; }
-.ftr-poetry { font-size: 13.5px; color: rgba(255,255,255,.68); margin-top: 12px; line-height: 1.65; }
+.ftr-poetry { font-size: 13.5px; color: rgba(255,255,255,.78); margin-top: 12px; line-height: 1.65; }
 .ftr-location { font-size: 12px; color: var(--rose-soft); margin-top: 8px; }
 .ftr-nav h4, .ftr-contact h4 {
   font-size: 10px; font-weight: 700; letter-spacing: .16em;
-  text-transform: uppercase; color: rgba(255,255,255,.48); margin-bottom: 12px;
+  text-transform: uppercase; color: rgba(255,255,255,.72); margin-bottom: 12px;
 }
 .ftr-nav, .ftr-contact { display: flex; flex-direction: column; gap: 8px; }
-.ftr-nav a, .ftr-contact a, .ftr-contact p { font-size: 13.5px; color: rgba(255,255,255,.72); }
+.ftr-nav a, .ftr-contact a, .ftr-contact p { font-size: 13.5px; color: rgba(255,255,255,.82); }
 .ftr-nav a:hover, .ftr-contact a:hover { color: #fff; text-decoration: none; }
 .ftr-bottom {
   display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px;
-  padding: 18px 20px; font-size: 12px; color: rgba(255,255,255,.45);
+  padding: 18px 20px; font-size: 12px; color: rgba(255,255,255,.72);
 }
 
 .float-btn {
@@ -1661,7 +1695,8 @@ textarea { resize: vertical; min-height: 84px; }
   display: flex; align-items: center; overflow: hidden;
   font-size: 13px; font-weight: 600;
 }
-.ob-track { display: flex; align-items: center; gap: 18px; white-space: nowrap; animation: obScroll 22s linear infinite; padding-left: 100vw; }
+.ob-track { display: flex; align-items: center; white-space: nowrap; width: max-content; animation: obScroll 22s linear infinite; }
+.ob-half { display: flex; align-items: center; gap: 18px; padding-right: 18px; }
 @keyframes obScroll { from { transform: translateX(0); } to { transform: translateX(-50%); } }
 .ob-sep { opacity: .6; font-size: 10px; }
 body.has-banner .hdr { top: 38px; }
@@ -1748,6 +1783,8 @@ body.dark .cdp-day.cdp-sel, body.dark .ctp-slot.ctp-sel { color: #19091B; }
   .vc-pots { grid-template-columns: repeat(2, 1fr); }
   .studio-pillars { gap: 10px; }
   .pillar-line { display: none; }
+  .hero-3d-props { width: 66px; top: 10px; right: 10px; }
+  .hero-live-pill { max-width: calc(100% - 96px); font-size: 10.5px; padding: 6px 10px; top: 10px; left: 10px; }
 }
 
 /* ── 20. Reduced Motion ───────────────────────────────────────── */

@@ -1,6 +1,6 @@
 // api/site-settings.js
 // Public endpoint — returns safe, public-ready CMS configuration,
-// enabled services, and visible gallery photos from Supabase.
+// enabled services, and visible gallery photos from Supabase using ANON key.
 'use strict';
 
 const { createClient } = require('@supabase/supabase-js');
@@ -58,6 +58,7 @@ function sanitizeBusiness(raw) {
 module.exports = async function handler(req, res) {
   res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
   res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Type', 'application/json');
 
   if (req.method === 'OPTIONS') return res.status(204).end();
@@ -65,8 +66,8 @@ module.exports = async function handler(req, res) {
 
   try {
     const sbUrl = process.env.SUPABASE_URL;
-    const sbKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY;
-    if (!sbUrl || !sbKey) {
+    const sbKey = process.env.SUPABASE_ANON_KEY;
+    if (!sbUrl || !sbKey || sbKey === 'YOUR_ANON_KEY_HERE') {
       return res.status(200).json({ ok: false, settings: {}, services: [], gallery: [] });
     }
 
@@ -90,10 +91,19 @@ module.exports = async function handler(req, res) {
         .limit(36),
     ]);
 
-    if (settingsRes.error) throw settingsRes.error;
+    if (settingsRes.error) {
+      console.warn('[site-settings:settings]', settingsRes.error.message);
+    }
+    if (servicesRes.error) {
+      console.warn('[site-settings:services]', servicesRes.error.message);
+    }
+    if (galleryRes.error) {
+      console.warn('[site-settings:gallery]', galleryRes.error.message);
+    }
 
+    const settingsRows = (!settingsRes.error && Array.isArray(settingsRes.data)) ? settingsRes.data : [];
     const out = {};
-    (settingsRes.data || []).forEach(row => {
+    settingsRows.forEach(row => {
       if (row.key === 'business') {
         const clean = sanitizeBusiness(row.value);
         if (clean) out.business = clean;
@@ -102,7 +112,7 @@ module.exports = async function handler(req, res) {
       }
     });
 
-    const galleryMeta = (settingsRes.data || []).find(r => r.key === 'gallery_meta')?.value || {};
+    const galleryMeta = settingsRows.find(r => r.key === 'gallery_meta')?.value || {};
     const svcDisplay  = out.services_display || {};
 
     const services = (!servicesRes.error && Array.isArray(servicesRes.data))
@@ -140,7 +150,8 @@ module.exports = async function handler(req, res) {
           })
       : [];
 
-    return res.status(200).json({ ok: true, settings: out, services, gallery });
+    const anySucceeded = !settingsRes.error || !servicesRes.error || !galleryRes.error;
+    return res.status(200).json({ ok: anySucceeded, settings: out, services, gallery });
   } catch (e) {
     console.error('[site-settings]', e.message);
     return res.status(200).json({ ok: false, settings: {}, services: [], gallery: [] });

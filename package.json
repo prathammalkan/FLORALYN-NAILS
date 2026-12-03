@@ -4,6 +4,8 @@
   "description": "Floralyn Nail Art Studio — production booking website",
   "private": true,
   "scripts": {
+    "check": "node --check api/book.js && node --check api/admin-login.js && node --check api/site-settings.js && node --check api/health.js && node --check lib/cors.js && node --check script.js && node --check admin/js/config.js && node --check admin/js/login.js && node --check admin/js/dashboard.js",
+    "test": "node --test tests/api.test.js",
     "compress-images": "node scripts/compress-images.js"
   },
   "dependencies": {

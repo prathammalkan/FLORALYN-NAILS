@@ -4,13 +4,14 @@
 
 'use strict';
 
-// ================================================================
-// ⚙️ CONFIGURATION
-// ================================================================
-window.FloralynConfig = {
-  SUPABASE_URL:      'https://znycuzuveqhybqgevjvj.supabase.co',
-  SUPABASE_ANON_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InpueWN1enV2ZXFoeWJxZ2V2anZqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTA2MTcyMTQsImV4cCI6MjEwNjE5MzIxNH0.cPYdpp6peTFX4e88K4yb8f1tbaV96ifqoy7TrCyEAxQ',
-};
+function getIstDateIso(daysOffset = 0) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date(Date.now() + daysOffset * 864e5));
+}
 
 // ================================================================
 // IMAGE COMPRESSION
@@ -175,11 +176,19 @@ class FloralynAdmin {
 
   // ── Dashboard ───────────────────────────────────────────────────
   async loadDashboard() {
-    const today = new Date().toISOString().split('T')[0];
-    const plus7 = new Date(Date.now() + 7 * 864e5).toISOString().split('T')[0];
+    const today = getIstDateIso(0);
+    const plus7 = getIstDateIso(7);
 
     const dashDate = document.getElementById('dash-date');
-    if (dashDate) dashDate.textContent = new Date().toLocaleDateString('en-IN', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+    if (dashDate) {
+      dashDate.textContent = new Date().toLocaleDateString('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        weekday: 'long',
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+      });
+    }
 
     const [apptRes, galleryRes, servicesRes] = await Promise.all([
       this.db.from('appointments').select('id, status, preferred_date'),
@@ -220,8 +229,18 @@ class FloralynAdmin {
     }
 
     container.innerHTML = (recent || []).map(a => this.renderApptCard(a)).join('');
+    this.bindApptCardHandlers(container);
+  }
+
+  bindApptCardHandlers(container) {
     container.querySelectorAll('.appt-card').forEach(card => {
       card.addEventListener('click', () => this.openApptModal(card.dataset.id));
+      card.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          this.openApptModal(card.dataset.id);
+        }
+      });
     });
   }
 
@@ -260,9 +279,7 @@ class FloralynAdmin {
     }
 
     container.innerHTML = appts.map(a => this.renderApptCard(a)).join('');
-    container.querySelectorAll('.appt-card').forEach(card => {
-      card.addEventListener('click', () => this.openApptModal(card.dataset.id));
-    });
+    this.bindApptCardHandlers(container);
   }
 
   bindFilters() {
@@ -398,7 +415,11 @@ class FloralynAdmin {
 
     foot.querySelector('#appt-notes-save').addEventListener('click', async () => {
       const notes = document.getElementById('appt-notes-input').value.slice(0, 2000);
-      await this.db.from('appointments').update({ notes }).eq('id', a.id);
+      const { error: noteErr } = await this.db.from('appointments').update({ notes }).eq('id', a.id);
+      if (noteErr) {
+        this.toast(`Failed to save notes: ${noteErr.message}`, 'error');
+        return;
+      }
       this.toast('Notes saved.', 'success');
       await this.audit('UPDATE_NOTES', 'appointment', a.id, { name: a.name });
     });
@@ -409,7 +430,11 @@ class FloralynAdmin {
         'Delete Permanently', true
       );
       if (!confirmed) return;
-      await this.db.from('appointments').delete().eq('id', a.id);
+      const { error: delErr } = await this.db.from('appointments').delete().eq('id', a.id);
+      if (delErr) {
+        this.toast(`Failed to delete appointment: ${delErr.message}`, 'error');
+        return;
+      }
       await this.audit('DELETE_APPOINTMENT', 'appointment', a.id, { name: a.name });
       this.closeApptModal();
       this.toast('Appointment deleted.', 'success');
@@ -517,10 +542,14 @@ class FloralynAdmin {
         if (idx <= 0) return;
         const curr = data[idx];
         const prev = data[idx - 1];
-        await Promise.all([
+        const [r1, r2] = await Promise.all([
           this.db.from('gallery').update({ sort_order: prev.sort_order }).eq('id', curr.id),
           this.db.from('gallery').update({ sort_order: curr.sort_order }).eq('id', prev.id),
         ]);
+        if (r1.error || r2.error) {
+          this.toast('Failed to reorder gallery photos.', 'error');
+          return;
+        }
         await this.loadGallery();
       });
     });
@@ -533,10 +562,14 @@ class FloralynAdmin {
         if (idx >= data.length - 1) return;
         const curr = data[idx];
         const next = data[idx + 1];
-        await Promise.all([
+        const [r1, r2] = await Promise.all([
           this.db.from('gallery').update({ sort_order: next.sort_order }).eq('id', curr.id),
           this.db.from('gallery').update({ sort_order: curr.sort_order }).eq('id', next.id),
         ]);
+        if (r1.error || r2.error) {
+          this.toast('Failed to reorder gallery photos.', 'error');
+          return;
+        }
         await this.loadGallery();
       });
     });
@@ -677,7 +710,11 @@ class FloralynAdmin {
 
   async toggleGalleryVisibility(id, currentVisible) {
     const newVisible = !currentVisible;
-    await this.db.from('gallery').update({ visible: newVisible }).eq('id', id);
+    const { error } = await this.db.from('gallery').update({ visible: newVisible }).eq('id', id);
+    if (error) {
+      this.toast(`Failed to update visibility: ${error.message}`, 'error');
+      return;
+    }
     await this.audit('GALLERY_TOGGLE', 'gallery', id, { visible: newVisible });
     this.toast(newVisible ? 'Photo is now visible.' : 'Photo is now hidden.', 'success');
     await this.loadGallery();
@@ -694,9 +731,24 @@ class FloralynAdmin {
     if (!confirmed) return;
 
     if (item.storage_path) {
-      await this.db.storage.from('gallery').remove([item.storage_path]);
+      const { error: storageErr } = await this.db.storage.from('gallery').remove([item.storage_path]);
+      if (storageErr) {
+        this.toast(`Storage cleanup warning: ${storageErr.message}`, 'warning');
+      }
     }
-    await this.db.from('gallery').delete().eq('id', id);
+    const { error: delErr } = await this.db.from('gallery').delete().eq('id', id);
+    if (delErr) {
+      this.toast(`Failed to delete photo: ${delErr.message}`, 'error');
+      return;
+    }
+    if (this._galleryMeta && this._galleryMeta[id]) {
+      const nextMeta = { ...this._galleryMeta };
+      delete nextMeta[id];
+      const { error: metaErr } = await this.db
+        .from('settings')
+        .upsert([{ key: 'gallery_meta', value: nextMeta }], { onConflict: 'key' });
+      if (!metaErr) this._galleryMeta = nextMeta;
+    }
     await this.audit('GALLERY_DELETE', 'gallery', id, { path: item.storage_path });
     this.toast('Photo deleted.', 'success');
     await this.loadGallery();
@@ -761,7 +813,12 @@ class FloralynAdmin {
 
     container.querySelectorAll('.service-toggle').forEach(toggle => {
       toggle.addEventListener('change', async () => {
-        await this.db.from('services').update({ enabled: toggle.checked }).eq('id', toggle.dataset.id);
+        const { error: togErr } = await this.db.from('services').update({ enabled: toggle.checked }).eq('id', toggle.dataset.id);
+        if (togErr) {
+          toggle.checked = !toggle.checked;
+          this.toast(`Failed to update service: ${togErr.message}`, 'error');
+          return;
+        }
         await this.audit('SERVICE_TOGGLE', 'service', toggle.dataset.id, { enabled: toggle.checked });
         this.toast(`Service ${toggle.checked ? 'enabled' : 'disabled'}.`, 'success');
         await this.loadServices();
@@ -773,10 +830,14 @@ class FloralynAdmin {
         const idx = parseInt(btn.dataset.idx, 10);
         if (idx <= 0) return;
         const curr = data[idx], prev = data[idx - 1];
-        await Promise.all([
+        const [r1, r2] = await Promise.all([
           this.db.from('services').update({ sort_order: prev.sort_order }).eq('id', curr.id),
           this.db.from('services').update({ sort_order: curr.sort_order }).eq('id', prev.id),
         ]);
+        if (r1.error || r2.error) {
+          this.toast('Failed to reorder services.', 'error');
+          return;
+        }
         await this.loadServices();
       });
     });
@@ -786,10 +847,14 @@ class FloralynAdmin {
         const idx = parseInt(btn.dataset.idx, 10);
         if (idx >= data.length - 1) return;
         const curr = data[idx], next = data[idx + 1];
-        await Promise.all([
+        const [r1, r2] = await Promise.all([
           this.db.from('services').update({ sort_order: next.sort_order }).eq('id', curr.id),
           this.db.from('services').update({ sort_order: curr.sort_order }).eq('id', next.id),
         ]);
+        if (r1.error || r2.error) {
+          this.toast('Failed to reorder services.', 'error');
+          return;
+        }
         await this.loadServices();
       });
     });
@@ -844,11 +909,18 @@ class FloralynAdmin {
       'Delete Service', true
     );
     if (!confirmed) return;
-    await this.db.from('services').delete().eq('id', s.id);
+    const { error: delErr } = await this.db.from('services').delete().eq('id', s.id);
+    if (delErr) {
+      this.toast(`Failed to delete service: ${delErr.message}`, 'error');
+      return;
+    }
     if (this._servicesDisplay) {
       delete this._servicesDisplay[s.id];
       delete this._servicesDisplay[s.name];
-      await this.db.from('settings').upsert([{ key: 'services_display', value: this._servicesDisplay }], { onConflict: 'key' });
+      const { error: dispErr } = await this.db
+        .from('settings')
+        .upsert([{ key: 'services_display', value: this._servicesDisplay }], { onConflict: 'key' });
+      if (dispErr) this.toast(`Service deleted, but display settings failed to sync: ${dispErr.message}`, 'warning');
     }
     await this.audit('DELETE_SERVICE', 'service', s.id, { name: s.name });
     this.toast('Service deleted.', 'success');
@@ -1022,14 +1094,27 @@ class FloralynAdmin {
       return;
     }
 
-    container.innerHTML = data.map(entry => `
+    container.innerHTML = data.map(entry => {
+      const entity = [
+        entry.entity_type ? this.esc(entry.entity_type) : '',
+        entry.entity_id ? this.esc(String(entry.entity_id).slice(0, 8)) : '',
+      ].filter(Boolean).join(' · ');
+      const detPairs = (entry.details && typeof entry.details === 'object')
+        ? Object.entries(entry.details)
+            .filter(([, v]) => v !== undefined && v !== null && v !== '')
+            .map(([k, v]) => `${this.esc(k)}: ${this.esc(typeof v === 'object' ? JSON.stringify(v) : String(v))}`)
+            .join(' · ')
+        : '';
+      const sub = [entity, detPairs].filter(Boolean).join(' — ');
+      return `
       <div class="audit-entry">
-        <div class="audit-time">${new Date(entry.created_at).toLocaleString('en-IN')}</div>
+        <div class="audit-time">${new Date(entry.created_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</div>
         <div>
           <div class="audit-action">${this.esc(entry.action)}</div>
-          <div class="audit-details">${entry.entity_type ? `${this.esc(entry.entity_type)} · ` : ''}${entry.entity_id ? `${this.esc(String(entry.entity_id).slice(0, 8))}` : ''}</div>
+          <div class="audit-details">${sub}</div>
         </div>
-      </div>`).join('');
+      </div>`;
+    }).join('');
   }
 
   async audit(action, entityType, entityId, details) {
@@ -1089,21 +1174,36 @@ class FloralynAdmin {
       if (e.target.id === 'gallery-modal-overlay') this.closeModal('gallery-modal-overlay');
     });
 
-    // Escape key closes all modals
+    // Escape key closes modals; Tab traps focus inside active modal
     document.addEventListener('keydown', e => {
+      const active = ['appt-modal-overlay', 'service-modal-overlay', 'gallery-modal-overlay', 'confirm-overlay']
+        .map(id => document.getElementById(id))
+        .find(el => el && el.style.display === 'flex');
+      if (!active) return;
+
       if (e.key === 'Escape') {
-        ['appt-modal-overlay', 'service-modal-overlay', 'gallery-modal-overlay', 'confirm-overlay']
-          .forEach(id => this.closeModal(id));
+        if (active.id === 'confirm-overlay') this.resolveConfirm(false);
+        else this.closeModal(active.id);
+        return;
+      }
+
+      if (e.key === 'Tab') {
+        const focusables = Array.from(active.querySelectorAll('button:not([disabled]), input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'));
+        if (!focusables.length) return;
+        const first = focusables[0], last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
       }
     });
   }
 
   openModal(overlayId) {
+    this._lastModalFocus = document.activeElement;
     const overlay = document.getElementById(overlayId);
     if (overlay) {
       overlay.style.display = 'flex';
       setTimeout(() => {
-        const first = overlay.querySelector('button, input, textarea, [tabindex]');
+        const first = overlay.querySelector('button:not([disabled]), input:not([type="hidden"]):not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
         first?.focus();
       }, 50);
     }
@@ -1114,6 +1214,8 @@ class FloralynAdmin {
     const overlay = document.getElementById(overlayId);
     if (overlay) overlay.style.display = 'none';
     document.body.style.overflow = '';
+    this._lastModalFocus?.focus?.();
+    this._lastModalFocus = null;
   }
 
   async saveService() {
@@ -1148,14 +1250,19 @@ class FloralynAdmin {
       this.toast('Service created.', 'success');
     }
 
-    // Persist unified pricing, duration, badge, icon & highlights into settings.services_display
+    // Persist unified pricing, duration, badge, icon & highlights into settings.services_display keyed by UUID
     const disp = { ...(this._servicesDisplay || {}) };
-    if (prevName && prevName !== name) delete disp[prevName];
+    if (prevName) delete disp[prevName];
+    delete disp[name];
     const metaObj = { price, duration: dur, tag, icon, includes, featured, description: desc };
     if (savedId) disp[savedId] = metaObj;
-    disp[name] = metaObj;
+    else disp[name] = metaObj;
+    const { error: dispErr } = await this.db.from('settings').upsert([{ key: 'services_display', value: disp }], { onConflict: 'key' });
+    if (dispErr) {
+      this.toast(`Display settings failed to save: ${dispErr.message}`, 'error');
+      return;
+    }
     this._servicesDisplay = disp;
-    await this.db.from('settings').upsert([{ key: 'services_display', value: disp }], { onConflict: 'key' });
 
     this.closeModal('service-modal-overlay');
     await this.loadServices();
@@ -1175,8 +1282,12 @@ class FloralynAdmin {
 
     const meta = { ...(this._galleryMeta || {}) };
     meta[id] = { category: cat, tech };
+    const { error: metaErr } = await this.db.from('settings').upsert([{ key: 'gallery_meta', value: meta }], { onConflict: 'key' });
+    if (metaErr) {
+      this.toast(`Category metadata failed to save: ${metaErr.message}`, 'error');
+      return;
+    }
     this._galleryMeta = meta;
-    await this.db.from('settings').upsert([{ key: 'gallery_meta', value: meta }], { onConflict: 'key' });
 
     await this.audit('UPDATE_GALLERY', 'gallery', id, { alt_text: alt, category: cat });
     this.toast('Photo updated.', 'success');
@@ -1437,8 +1548,8 @@ FloralynAdmin.prototype.loadPromotions = async function() {
   const FALLBACK_SERVICES = [
     { id: 'Simple Manicure',           name: 'Simple Manicure' },
     { id: 'Gel Nails',                 name: 'Gel Nails' },
-    { id: 'Custom Design',             name: 'Custom Nail Art' },
-    { id: 'Bridal / Special Occasion', name: 'Bridal & Occasions' },
+    { id: 'Custom Design',             name: 'Custom Design' },
+    { id: 'Bridal / Special Occasion', name: 'Bridal / Special Occasion' },
   ];
 
   try {
@@ -1552,8 +1663,9 @@ FloralynAdmin.prototype.savePromotions = async function() {
       const tag   = row.querySelector('.svc-tag-input')?.value.trim() || '';
       const base  = servicesDisplay[id] || servicesDisplay[name] || {};
       const next  = { ...base, price, duration: dur, tag };
+      if (id && id !== name) delete servicesDisplay[name];
       if (id) servicesDisplay[id] = next;
-      if (name) servicesDisplay[name] = next;
+      else if (name) servicesDisplay[name] = next;
     });
 
     // Save to Supabase settings table

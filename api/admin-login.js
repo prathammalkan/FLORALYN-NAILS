@@ -4,6 +4,7 @@
 
 const crypto = require('crypto');
 const { createClient } = require('@supabase/supabase-js');
+const { isOriginAllowed } = require('../lib/cors');
 
 // ── In-memory rate limiter (5 attempts / 15 min per IP) ───────
 const _rl = new Map();
@@ -36,17 +37,35 @@ function safeEq(a, b) {
   return crypto.timingSafeEqual(ha, hb);
 }
 
+async function recordAuthAudit(supabaseUrl, serviceKey, action, details) {
+  if (!supabaseUrl || !serviceKey || serviceKey === 'YOUR_SERVICE_ROLE_KEY_HERE') return;
+  try {
+    const sbAdmin = createClient(supabaseUrl, serviceKey, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+    await sbAdmin.from('audit_log').insert({
+      action,
+      entity_type: 'auth',
+      entity_id: 'admin',
+      details,
+    });
+  } catch (_) {}
+}
+
 module.exports = async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   res.setHeader('Pragma', 'no-cache');
   res.setHeader('X-Content-Type-Options', 'nosniff');
 
   // Same-origin / CSRF guard
-  const origin  = req.headers.origin || '';
-  const allowed = process.env.ALLOWED_ORIGIN || 'https://floralyn-nails.vercel.app';
-  const originOk = !origin || origin === allowed
-    || /^https:\/\/floralyn-nails(-[a-z0-9]+)?\.vercel\.app$/.test(origin)
-    || origin === 'http://localhost:3000' || origin === 'http://localhost:5500';
+  const origin   = req.headers.origin || '';
+  const originOk = isOriginAllowed(origin);
+  if (origin && originOk) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+  }
+  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
 
   if (req.method === 'OPTIONS') return res.status(204).end();
   if (req.method !== 'POST')   return res.status(405).json({ error: 'Method not allowed.' });
@@ -91,6 +110,9 @@ module.exports = async function handler(req, res) {
   // Read credentials from env — never hardcoded
   const expectedUser = process.env.ADMIN_USERNAME;
   const expectedPass = process.env.ADMIN_PASSWORD;
+  const supabaseUrl  = process.env.SUPABASE_URL;
+  const serviceKey   = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const anonKey      = process.env.SUPABASE_ANON_KEY;
 
   if (!expectedUser || !expectedPass) {
     console.error('[admin-login] ADMIN_USERNAME or ADMIN_PASSWORD env vars not set');
@@ -102,14 +124,10 @@ module.exports = async function handler(req, res) {
   const passOk = safeEq(password, expectedPass);
 
   if (!userOk || !passOk) {
+    await recordAuthAudit(supabaseUrl, serviceKey, 'ADMIN_LOGIN_FAILED', { ip });
     await new Promise(r => setTimeout(r, 600 + Math.random() * 400));
     return res.status(401).json({ error: 'Invalid username or password.' });
   }
-
-  // Credentials valid — sign in to Supabase to get a real JWT session
-  const supabaseUrl = process.env.SUPABASE_URL;
-  const serviceKey  = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  const anonKey     = process.env.SUPABASE_ANON_KEY;
 
   if (!supabaseUrl || !anonKey) {
     return res.status(503).json({ error: 'Supabase not configured on server.' });
@@ -117,44 +135,63 @@ module.exports = async function handler(req, res) {
 
   const ADMIN_EMAIL = 'floralyn.admin@internal.app'; // internal only, never exposed to users
 
-  // Ensure the admin user exists and is confirmed (idempotent)
-  if (serviceKey && serviceKey !== 'YOUR_SERVICE_ROLE_KEY_HERE') {
-    try {
-      const sbAdmin = createClient(supabaseUrl, serviceKey, {
-        auth: { autoRefreshToken: false, persistSession: false }
-      });
-      const { data: list } = await sbAdmin.auth.admin.listUsers({ perPage: 200 });
-      const existing = (list?.users || []).find(u => u.email === ADMIN_EMAIL);
-      if (existing) {
-        await sbAdmin.auth.admin.updateUserById(existing.id, {
-          password: expectedPass,
-          email_confirm: true,
-        });
-      } else {
-        await sbAdmin.auth.admin.createUser({
-          email: ADMIN_EMAIL,
-          password: expectedPass,
-          email_confirm: true,
-        });
-      }
-    } catch (e) {
-      console.error('[admin-login] Supabase admin setup error:', e.message);
-    }
-  }
-
-  // Sign in with Supabase anon client
   try {
-    const sb = createClient(supabaseUrl, anonKey);
-    const { data: authData, error: authErr } = await sb.auth.signInWithPassword({
+    const sb = createClient(supabaseUrl, anonKey, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+
+    // Try direct sign-in first to avoid unnecessary admin mutations on every login
+    let { data: authData, error: authErr } = await sb.auth.signInWithPassword({
       email:    ADMIN_EMAIL,
       password: expectedPass,
     });
 
-    if (authErr) {
-      console.error('[admin-login] Supabase signIn error:', authErr.message);
+    const hasAdminRole = authData?.user?.app_metadata?.role === 'admin';
+
+    // Sync/provision admin user with immutable app_metadata.role = 'admin' only when needed
+    if ((authErr || !hasAdminRole) && serviceKey && serviceKey !== 'YOUR_SERVICE_ROLE_KEY_HERE') {
+      try {
+        const sbAdmin = createClient(supabaseUrl, serviceKey, {
+          auth: { autoRefreshToken: false, persistSession: false },
+        });
+        let existing = authData?.user || null;
+        if (!existing) {
+          const { data: list } = await sbAdmin.auth.admin.listUsers({ perPage: 200 });
+          existing = (list?.users || []).find(u => u.email === ADMIN_EMAIL) || null;
+        }
+        if (existing) {
+          await sbAdmin.auth.admin.updateUserById(existing.id, {
+            password: expectedPass,
+            email_confirm: true,
+            app_metadata: { ...(existing.app_metadata || {}), role: 'admin' },
+          });
+        } else {
+          await sbAdmin.auth.admin.createUser({
+            email: ADMIN_EMAIL,
+            password: expectedPass,
+            email_confirm: true,
+            app_metadata: { role: 'admin' },
+          });
+        }
+
+        const retry = await sb.auth.signInWithPassword({
+          email:    ADMIN_EMAIL,
+          password: expectedPass,
+        });
+        authData = retry.data;
+        authErr  = retry.error;
+      } catch (e) {
+        console.error('[admin-login] Supabase admin setup error:', e.message);
+      }
+    }
+
+    if (authErr || !authData?.session) {
+      console.error('[admin-login] Supabase signIn error:', authErr?.message || 'No session');
+      await recordAuthAudit(supabaseUrl, serviceKey, 'ADMIN_LOGIN_FAILED', { ip, reason: 'supabase_signin' });
       return res.status(401).json({ error: 'Authentication failed. Please contact support.' });
     }
 
+    await recordAuthAudit(supabaseUrl, serviceKey, 'ADMIN_LOGIN_SUCCESS', { ip });
     return res.status(200).json({ ok: true, session: authData.session });
   } catch (e) {
     console.error('[admin-login] Fatal error:', e.message);

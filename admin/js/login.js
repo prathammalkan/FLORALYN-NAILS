@@ -2,11 +2,6 @@
 // Admin login controller — externalised for strict CSP (no unsafe-inline)
 'use strict';
 
-window.FloralynConfig = {
-  SUPABASE_URL:      'https://znycuzuveqhybqgevjvj.supabase.co',
-  SUPABASE_ANON_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InpueWN1enV2ZXFoeWJxZ2V2anZqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTA2MTcyMTQsImV4cCI6MjEwNjE5MzIxNH0.cPYdpp6peTFX4e88K4yb8f1tbaV96ifqoy7TrCyEAxQ',
-};
-
 document.addEventListener('DOMContentLoaded', async function () {
   const { SUPABASE_URL, SUPABASE_ANON_KEY } = window.FloralynConfig || {};
 

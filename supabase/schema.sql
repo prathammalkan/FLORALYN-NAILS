@@ -1,7 +1,8 @@
 -- ================================================================
--- FLORALYN — Supabase Database Schema
+-- FLORALYN — Supabase Database Schema (Hardened)
 -- ================================================================
 -- Run this in: Supabase Dashboard → SQL Editor → New Query
+-- Also disable public signups in Supabase Auth → Providers → Email.
 -- ================================================================
 
 -- Enable UUID generation
@@ -17,7 +18,7 @@ CREATE TABLE IF NOT EXISTS appointments (
   instagram       TEXT        CHECK (char_length(instagram) <= 60),
   email           TEXT        CHECK (char_length(email) <= 200),
   preferred_date  DATE        NOT NULL,
-  preferred_time  TEXT        NOT NULL CHECK (char_length(preferred_time) <= 30),
+  preferred_time  TEXT        NOT NULL CHECK (char_length(preferred_time) BETWEEN 1 AND 30),
   service         TEXT        NOT NULL CHECK (char_length(service) BETWEEN 2 AND 100),
   message         TEXT        CHECK (char_length(message) <= 1000),
   status          TEXT        NOT NULL DEFAULT 'PENDING' CHECK (status IN (
@@ -28,13 +29,20 @@ CREATE TABLE IF NOT EXISTS appointments (
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Row Level Security: only authenticated admin can access appointments
+-- Row Level Security: only authenticated admin (app_metadata.role = 'admin' + email)
 ALTER TABLE appointments ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "Admin full access on appointments" ON appointments;
 CREATE POLICY "Admin full access on appointments"
   ON appointments FOR ALL TO authenticated
-  USING (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app')
-  WITH CHECK (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app');
+  USING (
+    (((SELECT auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin')
+    AND (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app')
+  )
+  WITH CHECK (
+    (((SELECT auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin')
+    AND (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app')
+  );
 
 -- ================================================================
 -- SERVICES
@@ -51,16 +59,22 @@ CREATE TABLE IF NOT EXISTS services (
 
 ALTER TABLE services ENABLE ROW LEVEL SECURITY;
 
--- Public visitors can read enabled services (scoped to anon to avoid duplicate SELECT policies)
+DROP POLICY IF EXISTS "Public read enabled services" ON services;
 CREATE POLICY "Public read enabled services"
   ON services FOR SELECT TO anon
   USING (enabled = true);
 
--- Admin can manage all services
+DROP POLICY IF EXISTS "Admin full access on services" ON services;
 CREATE POLICY "Admin full access on services"
   ON services FOR ALL TO authenticated
-  USING (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app')
-  WITH CHECK (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app');
+  USING (
+    (((SELECT auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin')
+    AND (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app')
+  )
+  WITH CHECK (
+    (((SELECT auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin')
+    AND (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app')
+  );
 
 -- ================================================================
 -- GALLERY
@@ -82,16 +96,22 @@ CREATE TABLE IF NOT EXISTS gallery (
 
 ALTER TABLE gallery ENABLE ROW LEVEL SECURITY;
 
--- Public visitors can see visible gallery items
+DROP POLICY IF EXISTS "Public read visible gallery" ON gallery;
 CREATE POLICY "Public read visible gallery"
   ON gallery FOR SELECT TO anon
   USING (visible = true);
 
--- Admin can manage all gallery items
+DROP POLICY IF EXISTS "Admin full access on gallery" ON gallery;
 CREATE POLICY "Admin full access on gallery"
   ON gallery FOR ALL TO authenticated
-  USING (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app')
-  WITH CHECK (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app');
+  USING (
+    (((SELECT auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin')
+    AND (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app')
+  )
+  WITH CHECK (
+    (((SELECT auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin')
+    AND (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app')
+  );
 
 -- ================================================================
 -- SETTINGS
@@ -104,14 +124,37 @@ CREATE TABLE IF NOT EXISTS settings (
 
 ALTER TABLE settings ENABLE ROW LEVEL SECURITY;
 
--- Only admin can read or write settings
+-- Public visitors (via anon key) can read strictly whitelisted non-sensitive CMS keys
+DROP POLICY IF EXISTS "Public read safe settings" ON settings;
+CREATE POLICY "Public read safe settings"
+  ON settings FOR SELECT TO anon
+  USING (key IN (
+    'banner',
+    'services_display',
+    'hero',
+    'business',
+    'booking',
+    'timeslots',
+    'polish_bar',
+    'faq',
+    'gallery_meta'
+  ));
+
+-- Only admin can read/write all settings
+DROP POLICY IF EXISTS "Admin only on settings" ON settings;
 CREATE POLICY "Admin only on settings"
   ON settings FOR ALL TO authenticated
-  USING (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app')
-  WITH CHECK (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app');
+  USING (
+    (((SELECT auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin')
+    AND (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app')
+  )
+  WITH CHECK (
+    (((SELECT auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin')
+    AND (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app')
+  );
 
 -- ================================================================
--- AUDIT LOG
+-- AUDIT LOG (Append-Only: SELECT + INSERT only, no UPDATE/DELETE)
 -- ================================================================
 CREATE TABLE IF NOT EXISTS audit_log (
   id          UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -124,11 +167,23 @@ CREATE TABLE IF NOT EXISTS audit_log (
 
 ALTER TABLE audit_log ENABLE ROW LEVEL SECURITY;
 
--- Only admin can read audit log; admin actions insert log entries server-side
-CREATE POLICY "Admin only on audit_log"
-  ON audit_log FOR ALL TO authenticated
-  USING (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app')
-  WITH CHECK (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app');
+DROP POLICY IF EXISTS "Admin only on audit_log" ON audit_log;
+DROP POLICY IF EXISTS "Admin read audit_log" ON audit_log;
+DROP POLICY IF EXISTS "Admin append audit_log" ON audit_log;
+
+CREATE POLICY "Admin read audit_log"
+  ON audit_log FOR SELECT TO authenticated
+  USING (
+    (((SELECT auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin')
+    AND (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app')
+  );
+
+CREATE POLICY "Admin append audit_log"
+  ON audit_log FOR INSERT TO authenticated
+  WITH CHECK (
+    (((SELECT auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin')
+    AND (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app')
+  );
 
 -- Performance indexes for frequent queries
 CREATE INDEX IF NOT EXISTS idx_appointments_created_at ON public.appointments (created_at DESC);
@@ -151,14 +206,17 @@ BEGIN
 END;
 $$;
 
+DROP TRIGGER IF EXISTS trg_appointments_updated_at ON appointments;
 CREATE TRIGGER trg_appointments_updated_at
   BEFORE UPDATE ON appointments
   FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
+DROP TRIGGER IF EXISTS trg_services_updated_at ON services;
 CREATE TRIGGER trg_services_updated_at
   BEFORE UPDATE ON services
   FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
+DROP TRIGGER IF EXISTS trg_gallery_updated_at ON gallery;
 CREATE TRIGGER trg_gallery_updated_at
   BEFORE UPDATE ON gallery
   FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
@@ -167,10 +225,10 @@ CREATE TRIGGER trg_gallery_updated_at
 -- SEED DATA — Default services
 -- ================================================================
 INSERT INTO services (name, description, enabled, sort_order) VALUES
-  ('Simple Manicure',          'Clean and classic nail care with your choice of polish',           true, 1),
-  ('Gel Nails',                'Long-lasting gel polish with a flawless, chip-resistant finish',   true, 2),
-  ('Custom Design',            'Bespoke nail art tailored to your vision and inspiration',          true, 3),
-  ('Bridal / Special Occasion','Stunning, memorable designs for your most important moments',       true, 4)
+  ('Simple Manicure',           'Clean and classic nail care with your choice of polish',           true, 1),
+  ('Gel Nails',                 'Long-lasting gel polish with a flawless, chip-resistant finish',   true, 2),
+  ('Custom Design',             'Bespoke nail art tailored to your vision and inspiration',          true, 3),
+  ('Bridal / Special Occasion', 'Stunning, memorable designs for your most important moments',       true, 4)
 ON CONFLICT DO NOTHING;
 
 -- ================================================================
@@ -196,26 +254,68 @@ INSERT INTO settings (key, value) VALUES
     "closed_days":            [0],
     "booking_notice_hours":   12
   }')
-ON CONFLICT DO NOTHING;
+ON CONFLICT (key) DO NOTHING;
 
 -- ================================================================
--- SUPABASE STORAGE — Gallery bucket
+-- SUPABASE STORAGE — Gallery bucket & idempotent RLS policies
 -- ================================================================
--- Run this separately in Supabase Dashboard → Storage → New Bucket:
---   Bucket name: gallery
---   Public: true
---   File size limit: 10 MB
---   Allowed MIME types: image/jpeg, image/png, image/webp, image/avif
---
--- Then add these Storage policies:
--- 1. Public read (SELECT): (bucket_id = 'gallery')
--- 2. Admin upload (INSERT): bucket_id = 'gallery' AND ((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app'
--- 3. Admin update (UPDATE): bucket_id = 'gallery' AND ((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app'
--- 4. Admin delete (DELETE): bucket_id = 'gallery' AND ((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app'
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES (
+  'gallery',
+  'gallery',
+  true,
+  10485760,
+  ARRAY['image/jpeg', 'image/png', 'image/webp', 'image/avif']
+)
+ON CONFLICT (id) DO UPDATE SET
+  public = EXCLUDED.public,
+  file_size_limit = EXCLUDED.file_size_limit,
+  allowed_mime_types = EXCLUDED.allowed_mime_types;
 
+DROP POLICY IF EXISTS "Public read gallery objects" ON storage.objects;
+DROP POLICY IF EXISTS "Admin read gallery objects" ON storage.objects;
+CREATE POLICY "Admin read gallery objects"
+  ON storage.objects FOR SELECT TO authenticated
+  USING (
+    bucket_id = 'gallery'
+    AND (((SELECT auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin')
+    AND (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app')
+  );
+
+DROP POLICY IF EXISTS "Admin upload gallery objects" ON storage.objects;
+CREATE POLICY "Admin upload gallery objects"
+  ON storage.objects FOR INSERT TO authenticated
+  WITH CHECK (
+    bucket_id = 'gallery'
+    AND (((SELECT auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin')
+    AND (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app')
+  );
+
+DROP POLICY IF EXISTS "Admin update gallery objects" ON storage.objects;
+CREATE POLICY "Admin update gallery objects"
+  ON storage.objects FOR UPDATE TO authenticated
+  USING (
+    bucket_id = 'gallery'
+    AND (((SELECT auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin')
+    AND (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app')
+  )
+  WITH CHECK (
+    bucket_id = 'gallery'
+    AND (((SELECT auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin')
+    AND (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app')
+  );
+
+DROP POLICY IF EXISTS "Admin delete gallery objects" ON storage.objects;
+CREATE POLICY "Admin delete gallery objects"
+  ON storage.objects FOR DELETE TO authenticated
+  USING (
+    bucket_id = 'gallery'
+    AND (((SELECT auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin')
+    AND (((SELECT auth.jwt()) ->> 'email') = 'floralyn.admin@internal.app')
+  );
 
 -- ================================================================
--- Default time slots (Task 6 seed)
+-- Default time slots
 -- ================================================================
 INSERT INTO settings (key, value) VALUES
   ('timeslots', '[
